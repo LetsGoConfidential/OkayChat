@@ -8,6 +8,7 @@ import { AccessGuard, AuthModule } from './auth';
 import { DatabaseService } from './database';
 import { TrimInput } from './input-normalization';
 import { WorkspaceGuard, WorkspaceModule, WorkspaceRoles, WorkspaceRolesGuard } from './workspaces';
+import { WalletModule, WalletService } from './wallet';
 
 type TenantRequest = Request & { user: { sub: string; workspaceId: string } };
 const CAMPAIGN_QUEUE = 'okaychat-campaign-dispatch';
@@ -30,7 +31,7 @@ class CampaignUpdateDto {
 
 @Injectable()
 class CampaignService {
-  constructor(private db: DatabaseService, @InjectQueue(CAMPAIGN_QUEUE) private queue: Queue) {}
+  constructor(private db: DatabaseService, @InjectQueue(CAMPAIGN_QUEUE) private queue: Queue, private wallet: WalletService) {}
 
   async list(workspaceId: string, status?: CampaignStatus) {
     return this.db.campaign.findMany({ where: { workspaceId, ...(status ? { status } : {}) }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: 100 });
@@ -48,7 +49,7 @@ class CampaignService {
     const missing = contactIds.length - contacts.length;
     const template = campaign.templateName && campaign.templateLanguage ? await this.db.messageTemplate.findFirst({
       where: { name: campaign.templateName, language: campaign.templateLanguage, status: 'APPROVED', channel: { is: { workspaceId, status: 'CONNECTED' } } },
-      select: { id: true, components: true, channel: { select: { id: true, status: true } } },
+      select: { id: true, category: true, components: true, channel: { select: { id: true, status: true } } },
     }) : null;
     const templateApproved = Boolean(template);
     const channelConnected = template?.channel.status === 'CONNECTED';
@@ -60,13 +61,17 @@ class CampaignService {
       || (component.type?.toUpperCase() === 'BUTTONS' && /\{\{\d+\}\}/.test(JSON.stringify(component))),
     );
     const audienceEligible = contactIds.length > 0 && optedIn === contactIds.length && missing === 0;
-    const readyForDispatch = audienceEligible && templateApproved && channelConnected && !templateHasVariables && !templateHasUnsupportedComponents && campaign.status === CampaignStatus.DRAFT;
+    const cost = await this.wallet.estimate(template?.category, optedIn);
+    const walletSnapshot = await this.wallet.balanceSnapshot(workspaceId);
+    const walletSufficient = !walletSnapshot.enforced || (walletSnapshot.balanceInr > 0 && cost.estimatedCostInr <= walletSnapshot.balanceInr);
+    const readyForDispatch = audienceEligible && templateApproved && channelConnected && !templateHasVariables && !templateHasUnsupportedComponents && walletSufficient && campaign.status === CampaignStatus.DRAFT;
     return {
       campaignId: campaign.id,
       contacts: { selected: contactIds.length, optedIn, optedOut, unknown, missing },
       template: { selected: Boolean(campaign.templateName && campaign.templateLanguage), approved: templateApproved, channelConnected },
       audienceEligible,
       readyForDispatch,
+      cost: { ...cost, walletBalanceInr: walletSnapshot.balanceInr, walletSufficient, walletEnforced: walletSnapshot.enforced },
       templateHasVariables,
       templateHasUnsupportedComponents,
       campaignStatus: campaign.status,
@@ -79,6 +84,7 @@ class CampaignService {
         ...(templateApproved && !channelConnected ? ['Connect the WhatsApp channel for this template'] : []),
         ...(templateHasVariables ? ['Campaign templates with body variables are not supported yet'] : []),
         ...(templateHasUnsupportedComponents ? ['Campaign templates with dynamic headers, media, or buttons are not supported yet'] : []),
+        ...(!walletSufficient ? [`Wallet needs about ₹${cost.estimatedCostInr.toFixed(2)} for this campaign but has ₹${walletSnapshot.balanceInr.toFixed(2)}`] : []),
         ...(campaign.status !== CampaignStatus.DRAFT ? ['Only draft campaigns can be launched'] : []),
       ],
     };
@@ -171,6 +177,7 @@ class CampaignService {
     if (unsupported) throw new BadRequestException('This campaign template uses dynamic header or button values that are not supported yet');
     const optedIn = await this.db.contact.findMany({ where: { workspaceId, id: { in: contactIds }, whatsappConsent: 'OPTED_IN' }, select: { id: true } });
     if (optedIn.length !== contactIds.length) throw new BadRequestException('Every selected contact must have recorded WhatsApp opt-in consent at launch');
+    await this.wallet.assertCanSpend(workspaceId, (await this.wallet.estimate(template.category, contactIds.length)).estimatedCostInr);
 
     const startedAt = new Date();
     await this.db.$transaction(async tx => {
@@ -330,5 +337,5 @@ class CampaignController {
   @Patch(':id') update(@Req() request: TenantRequest, @Param('id') id: string, @Body() dto: CampaignUpdateDto) { return this.campaigns.update(request.user.workspaceId, request.user.sub, id, dto); }
 }
 
-@Module({ imports: [AuthModule, WorkspaceModule, BullModule.registerQueue({ name: CAMPAIGN_QUEUE })], controllers: [CampaignController], providers: [CampaignService, CampaignDispatchProcessor, CampaignDispatchReconciler] })
+@Module({ imports: [AuthModule, WorkspaceModule, WalletModule, BullModule.registerQueue({ name: CAMPAIGN_QUEUE })], controllers: [CampaignController], providers: [CampaignService, CampaignDispatchProcessor, CampaignDispatchReconciler] })
 export class CampaignModule {}

@@ -9,6 +9,8 @@ import { AccessGuard, AuthModule } from './auth';
 import { DatabaseService } from './database';
 import { WorkspaceGuard, WorkspaceModule, WorkspaceRoles, WorkspaceRolesGuard } from './workspaces';
 import { RealtimeModule, RealtimeService } from './realtime';
+import { WalletModule, WalletService } from './wallet';
+import { billableCategoryFromStatus, isChargeableDeliveryStatus } from './wallet-pricing';
 
 type TenantRequest = Request & { user: { sub: string; workspaceId: string } };
 type MetaMessageResponse = { messages?: Array<{ id?: string }>; error?: { message?: string; code?: number } };
@@ -117,7 +119,7 @@ class ConversationNoteCreateDto { @IsString() @MinLength(1) @MaxLength(2000) bod
 
 @Injectable()
 class MessagingService {
-  constructor(private db: DatabaseService, @InjectQueue(OUTBOUND_QUEUE) private outboundQueue: Queue, private realtime: RealtimeService, private tokens: TokenEncryptionService) {}
+  constructor(private db: DatabaseService, @InjectQueue(OUTBOUND_QUEUE) private outboundQueue: Queue, private realtime: RealtimeService, private tokens: TokenEncryptionService, private wallet: WalletService) {}
 
   async channels(workspaceId: string) {
     return this.db.channel.findMany({ where: { workspaceId }, select: { id: true, provider: true, phoneNumberId: true, businessAccountId: true, displayPhoneNumber: true, status: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
@@ -241,6 +243,7 @@ class MessagingService {
     if (requiredParameters !== bodyParameters.length) throw new BadRequestException(`This template requires ${requiredParameters} body parameter(s)`);
     const unsupported = components.some(component => (component.type?.toUpperCase() === 'HEADER' && ((component.format && component.format.toUpperCase() !== 'TEXT') || /\{\{\d+\}\}/.test(component.text ?? ''))) || (component.type?.toUpperCase() === 'BUTTONS' && /\{\{\d+\}\}/.test(JSON.stringify(component))));
     if (unsupported) throw new BadRequestException('This template uses dynamic header or button values, which are not supported by this sender yet');
+    await this.wallet.assertCanSpend(workspaceId, (await this.wallet.estimate(template.category, 1)).estimatedCostInr);
     const preview = bodyText.replace(/\{\{(\d+)\}\}/g, (_match, index: string) => bodyParameters[Number(index) - 1] ?? '');
     let queued;
     try { queued = await this.db.$transaction(async tx => {
@@ -286,7 +289,7 @@ class MessagingService {
     const states: Record<string, MessageStatus> = { sent: MessageStatus.SENT, delivered: MessageStatus.DELIVERED, read: MessageStatus.READ, failed: MessageStatus.FAILED };
     const mapped = states[status?.status];
     if (!mapped || !status?.id) return;
-    const messages = await this.db.message.findMany({ where: { providerId: status.id }, select: { id: true, payload: true, conversation: { select: { workspaceId: true } } } });
+    const messages = await this.db.message.findMany({ where: { providerId: status.id }, select: { id: true, payload: true, conversation: { select: { workspaceId: true, contact: { select: { phone: true } } } } } });
     if (!messages.length) return;
     await this.db.message.updateMany({ where: { id: { in: messages.map(message => message.id) } }, data: { status: mapped, ...(status.status === 'failed' ? { payload: { failure: JSON.stringify(status.errors ?? []).slice(0, 800) } } : {}) } });
     await this.db.outboundOutbox.updateMany({ where: { messageId: { in: messages.map(message => message.id) } }, data: status.status === 'failed' ? { status: 'FAILED', lastError: JSON.stringify(status.errors ?? []).slice(0, 400) } : { status: 'COMPLETED', lastError: null } });
@@ -299,6 +302,10 @@ class MessagingService {
         const campaignId = typeof payload.campaignId === 'string' ? payload.campaignId : null;
         if (campaignId) await this.completeCampaignIfDrained(campaignId, message.conversation.workspaceId);
       }
+    }
+    const chargeCategory = isChargeableDeliveryStatus(status.status) ? billableCategoryFromStatus(status) : null;
+    if (chargeCategory) {
+      for (const message of messages) await this.wallet.chargeDeliveredMessage({ messageId: message.id, workspaceId: message.conversation.workspaceId, category: chargeCategory, recipientPhone: message.conversation.contact.phone });
     }
     for (const workspaceId of new Set(messages.map(message => message.conversation.workspaceId))) await this.realtime.publish(workspaceId, { type: 'inbox.changed', messageId: messages[0].id });
   }
@@ -516,5 +523,5 @@ class MetaWebhookController {
   }
 }
 
-@Module({ imports: [AuthModule, WorkspaceModule, RealtimeModule, BullModule.registerQueue({ name: OUTBOUND_QUEUE })], controllers: [ChannelsController, ConversationsController, MetaWebhookController], providers: [MessagingService, OutboundMessageProcessor, OutboundOutboxDispatcher, TokenEncryptionService, MetaCloudProvider], exports: [TokenEncryptionService, MetaCloudProvider] })
+@Module({ imports: [AuthModule, WorkspaceModule, RealtimeModule, WalletModule, BullModule.registerQueue({ name: OUTBOUND_QUEUE })], controllers: [ChannelsController, ConversationsController, MetaWebhookController], providers: [MessagingService, OutboundMessageProcessor, OutboundOutboxDispatcher, TokenEncryptionService, MetaCloudProvider], exports: [TokenEncryptionService, MetaCloudProvider] })
 export class MessagingModule {}

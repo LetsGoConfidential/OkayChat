@@ -13,6 +13,8 @@ Account creation, login, workspace membership and invitations, contacts, leads, 
 
 Conversation assignments generate persisted, recipient-scoped in-app notifications with unread tracking and mark-read actions. Each workspace receives a persisted Free billing account; owners/admins can view its plan and current workspace counts. The plan prices shown in Billing are proposal-stage only, and checkout, invoices, and payment webhooks are not enabled.
 
+Each workspace also has a prepaid INR wallet. When a Meta status webhook reports a delivered or read message with billable `pricing`, the API charges the workspace once per message (a unique message ID on the wallet ledger makes repeated webhooks a no-op) at the platform rate card for that category: marketing, utility, authentication, or service. Free messages (customer-service window, free entry points) are not charged. Recipients outside India use an `INTL` rate-card row when one exists, and otherwise the Indian rate, flagged as a fallback on the ledger entry. Template sends and campaign launches are refused when the wallet is empty or cannot cover the estimated cost; campaign review shows the estimate. Owners and admins get an in-app notification when the balance first drops below the low-balance threshold (₹100 by default). Until online recharge is connected, platform admins top up wallets and edit sell rates through the platform-admin API; every change is audited. Set `WALLET_ENFORCEMENT=off` only for local development.
+
 ## Local setup
 
 Prerequisites: Node.js 20+, pnpm 11+, and Docker Desktop (or PostgreSQL 15+ and Redis 7+ installed locally).
@@ -58,6 +60,9 @@ Base path: `/api/v1`.
 - `GET /notifications`, `PATCH /notifications/:id/read`, `POST /notifications/read-all` — authenticated, workspace- and user-scoped in-app notifications for conversation assignments.
 - `GET /templates`, `POST /templates/sync/:channelId` (owner/admin) — list locally synced templates and sync their status/components from Meta.
 - `GET /billing/current` (owner/admin) — current workspace plan, membership/contact/campaign counts, and the proposal-stage plan catalog.
+- `GET /billing/wallet?cursor=...` (owner/admin) — wallet balance, low-balance state, the rate card, and the 50 latest ledger entries.
+- `POST /platform-admin/wallets/:workspaceId/credit` — platform admins add a `RECHARGE`, `REFUND`, or signed `ADJUSTMENT` with a note and optional unique payment reference.
+- `GET /platform-admin/rate-card`, `PUT /platform-admin/rate-card/:category` — read or set the INR sell rate per category (`country` defaults to `IN`).
 - `GET /platform-admin/overview` — read-only global usage and recent workspace summary; requires a signed-in account whose email is listed in `PLATFORM_ADMIN_EMAILS`. Each access is audit logged.
 - `GET /search?q=...` — authenticated, active-workspace search across contacts, leads, and conversations; returns a small result set for each category and requires at least two characters.
 - `POST /conversations/:id/template` — send a synced, approved template with text body parameters and an idempotency key; freeform sends remain subject to the customer service window.

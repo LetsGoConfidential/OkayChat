@@ -181,6 +181,9 @@ model Channel {
   displayPhoneNumber    String
   encryptedAccessToken  String
   status                String @default("PENDING")
+  onboardingMethod      String @default("MANUAL")
+  verifiedName          String?
+  encryptedRegistrationPin String?
   workspace             Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   conversations         Conversation[]
   templates             MessageTemplate[]

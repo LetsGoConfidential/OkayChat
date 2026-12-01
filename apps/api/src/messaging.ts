@@ -122,7 +122,7 @@ class MessagingService {
   constructor(private db: DatabaseService, @InjectQueue(OUTBOUND_QUEUE) private outboundQueue: Queue, private realtime: RealtimeService, private tokens: TokenEncryptionService, private wallet: WalletService) {}
 
   async channels(workspaceId: string) {
-    return this.db.channel.findMany({ where: { workspaceId }, select: { id: true, provider: true, phoneNumberId: true, businessAccountId: true, displayPhoneNumber: true, status: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
+    return this.db.channel.findMany({ where: { workspaceId }, select: { id: true, provider: true, phoneNumberId: true, businessAccountId: true, displayPhoneNumber: true, verifiedName: true, onboardingMethod: true, status: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
   }
 
   async connectChannel(workspaceId: string, actorId: string, dto: ChannelConnectDto) {

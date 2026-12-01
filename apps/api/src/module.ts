@@ -7,6 +7,7 @@ import { WorkspaceModule } from './workspaces';
 import { CrmModule } from './crm';
 import { MessagingModule } from './messaging';
 import { EmbeddedSignupModule } from './embedded-signup';
+import { RechargeModule } from './recharge';
 import { CampaignModule } from './campaigns';
 import { AutomationModule } from './automations';
 import { AnalyticsModule } from './analytics';
@@ -33,5 +34,5 @@ class HealthController {
   @Get('meta') metadata() { return { product: 'OkayChat', apiVersion: 'v1', status: 'foundation' }; }
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: '../../.env' }), BullModule.forRootAsync({ imports: [ConfigModule], inject: [ConfigService], useFactory: (config: ConfigService) => ({ connection: redisConnection(config.get<string>('REDIS_URL')) }) }), AuthModule, WorkspaceModule, CrmModule, MessagingModule, EmbeddedSignupModule, CampaignModule, AutomationModule, AnalyticsModule, TemplateModule, NotificationModule, BillingModule, PlatformAdminModule, SearchModule], controllers: [HealthController], providers: [{ provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }) }] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: '../../.env' }), BullModule.forRootAsync({ imports: [ConfigModule], inject: [ConfigService], useFactory: (config: ConfigService) => ({ connection: redisConnection(config.get<string>('REDIS_URL')) }) }), AuthModule, WorkspaceModule, CrmModule, MessagingModule, EmbeddedSignupModule, CampaignModule, AutomationModule, AnalyticsModule, TemplateModule, NotificationModule, BillingModule, RechargeModule, PlatformAdminModule, SearchModule], controllers: [HealthController], providers: [{ provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }) }] })
 export class AppModule {}

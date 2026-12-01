@@ -79,6 +79,12 @@ enum SubscriptionStatus {
   CANCELED
 }
 
+enum WalletRechargeStatus {
+  CREATED
+  PAID
+  FAILED
+}
+
 enum WalletEntryType {
   RECHARGE
   MESSAGE_CHARGE
@@ -101,6 +107,7 @@ model User {
   notifications Notification[]
   platformAdminEvents PlatformAdminAuditEvent[]
   walletEntries WalletEntry[]
+  walletRecharges WalletRecharge[]
 }
 
 model Session {
@@ -140,6 +147,7 @@ model Workspace {
   subscription WorkspaceSubscription?
   wallet      Wallet?
   walletEntries WalletEntry[]
+  walletRecharges WalletRecharge[]
 }
 
 model Membership {
@@ -458,4 +466,25 @@ model RateCard {
   updatedAt   DateTime @updatedAt
   createdAt   DateTime @default(now())
   @@unique([category, country])
+}
+
+model WalletRecharge {
+  id                String               @id @default(cuid())
+  workspaceId       String
+  createdById       String?
+  status            WalletRechargeStatus @default(CREATED)
+  amountInr         Decimal              @db.Decimal(12, 2)
+  gstInr            Decimal              @db.Decimal(12, 2)
+  totalInr          Decimal              @db.Decimal(12, 2)
+  provider          String               @default("RAZORPAY")
+  providerOrderId   String               @unique
+  providerPaymentId String?              @unique
+  failureReason     String?
+  walletEntryId     String?              @unique
+  paidAt            DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  workspace         Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy         User?                @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  @@index([workspaceId, createdAt])
 }

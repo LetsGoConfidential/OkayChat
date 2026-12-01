@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, BadgeCheck, CalendarDays, CreditCard, Users, UserRound, Send, RotateCw, Wallet } from 'lucide-react';
 import './billing.css';
+import { WalletRecharge, type RechargeSettings } from './wallet-recharge';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 type Plan = { id: string; name: string; monthlyPriceInr: number | null; priceLabel: string; features: string[] };
@@ -16,6 +17,7 @@ type WalletEntry = { id: string; type: string; amountInr: number; balanceAfterIn
 type WalletData = {
   wallet: { currency: string; balanceInr: number; lowBalanceThresholdInr: number; lowBalance: boolean; enforced: boolean };
   rateCard: Array<{ category: string; country: string; priceInr: number }>;
+  recharge: RechargeSettings;
   entries: WalletEntry[];
 };
 
@@ -53,7 +55,7 @@ export function BillingView() {
 
   const currentPlan = data.plans.find(plan => plan.id === data.subscription.plan);
   return <section className="billing-page">
-    {wallet && <WalletPanel wallet={wallet}/>}
+    {wallet && <WalletPanel wallet={wallet} onRecharged={load}/>}
     <div className="billing-current-card">
       <div className="billing-current-icon"><CreditCard size={20}/></div>
       <div className="billing-current-copy"><span>YOUR CURRENT PLAN</span><h2>{currentPlan?.name ?? data.subscription.plan}</h2><p>{data.subscription.status === 'ACTIVE' ? 'Active' : data.subscription.status.replaceAll('_', ' ').toLowerCase()}{data.subscription.currentPeriodEnd ? ` · Renews ${new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' }).format(new Date(data.subscription.currentPeriodEnd))}` : ' · No renewal date set'}</p></div>
@@ -85,13 +87,13 @@ function UsageCard({ icon: Icon, label, value }: { icon: typeof Users; label: st
   return <article className="billing-usage-card"><span><Icon size={16}/></span><div><small>{label}</small><b>{value.toLocaleString('en-IN')}</b></div></article>;
 }
 
-function WalletPanel({ wallet }: { wallet: WalletData }) {
+function WalletPanel({ wallet, onRecharged }: { wallet: WalletData; onRecharged: () => void | Promise<void> }) {
   const indiaRates = wallet.rateCard.filter(rate => rate.country === 'IN');
   return <>
     <div className={`billing-wallet-card ${wallet.wallet.lowBalance ? 'is-low' : ''}`}>
       <div className="billing-current-icon"><Wallet size={20}/></div>
       <div className="billing-current-copy"><span>WALLET BALANCE</span><h2>{inr(wallet.wallet.balanceInr)}</h2><p>{wallet.wallet.lowBalance ? `Low balance · recharge before it drops below zero` : `Alert below ${inr(wallet.wallet.lowBalanceThresholdInr, 0)}`}{wallet.wallet.enforced ? '' : ' · Wallet checks are off in this environment'}</p></div>
-      <div className="billing-current-price"><b>Recharge</b><span>Contact OkayChat support to add money. Online UPI recharge is coming soon.</span></div>
+      <WalletRecharge settings={wallet.recharge} onRecharged={onRecharged}/>
     </div>
 
     <div className="billing-usage-heading"><div><h2>Message rates</h2><p>Charged per delivered WhatsApp message to Indian numbers, before 18% GST. Replies inside the 24-hour window are free when WhatsApp does not bill them.</p></div></div>

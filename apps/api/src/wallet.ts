@@ -4,6 +4,7 @@ import { Request } from 'express';
 import { AccessGuard, AuthModule } from './auth';
 import { DatabaseService } from './database';
 import { WorkspaceGuard, WorkspaceModule, WorkspaceRoles, WorkspaceRolesGuard } from './workspaces';
+import { RECHARGE_MAX_INR, RECHARGE_MIN_INR, rechargeSettings } from './recharge-math';
 import { RATE_CATEGORIES, RateCategory, crossedLowBalance, estimateCostInr, normalizeRateCategory, rateCountryForPhone, roundInr, walletEnforcementEnabled } from './wallet-pricing';
 
 type WalletRequest = Request & { user: { workspaceId: string } };
@@ -61,6 +62,7 @@ export class WalletService {
         enforced: this.enforced,
       },
       rateCard: await this.rateCard(),
+      recharge: (({ enabled, gstPercent, testMode }) => ({ enabled, gstPercent, testMode, minInr: RECHARGE_MIN_INR, maxInr: RECHARGE_MAX_INR }))(rechargeSettings(process.env)),
       entries: page.map(entry => ({ ...entry, amountInr: toInr(entry.amountInr), balanceAfterInr: toInr(entry.balanceAfterInr) })),
       nextCursor: entries.length > ENTRY_PAGE_SIZE ? page[page.length - 1]?.id ?? null : null,
     };
